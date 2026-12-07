@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>rustc under the hood</title>
+<style>
+:root{
+  --bg:#0f1420;--panel:#171e2e;--ink:#e8ecf4;--mute:#9aa6bd;--line:#2a344a;
+  --rust:#f0883e;--blue:#58a6ff;--green:#3fb950;--red:#f85149;
+}
+@media (prefers-color-scheme:light){
+  :root{--bg:#f5f7fb;--panel:#ffffff;--ink:#18202f;--mute:#5b6679;--line:#d5dbe7;
+        --rust:#c4570c;--blue:#0b64c0;--green:#1a7f37;--red:#cf222e}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Segoe UI",Roboto,sans-serif}
+main{max-width:920px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:1.3rem;margin:0 0 14px}
+code,.mono{font-family:Consolas,"Cascadia Mono",Menlo,monospace}
+
+/* step pills */
+.steps{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px;padding:0;list-style:none}
+.steps button{font:inherit;font-size:.9rem;color:var(--mute);background:var(--panel);border:1px solid var(--line);
+  border-radius:999px;padding:6px 14px;cursor:pointer}
+.steps button.on{color:var(--ink);border-color:var(--rust);box-shadow:0 0 0 2px rgba(240,136,62,.25)}
+.steps button.done{border-color:var(--green);color:var(--ink)}
+.steps button.dead{opacity:.35;text-decoration:line-through;cursor:not-allowed}
+
+/* terminal strip */
+.term{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#0b0f18;color:#d6deeb;
+  border-radius:8px;padding:10px 14px;font-family:Consolas,"Cascadia Mono",Menlo,monospace;margin-bottom:12px}
+.term .pr{color:#3fb950}
+.term .st{color:#9aa6bd}
+.term .st.err{color:#f85149}
+
+/* scene */
+.scene{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px;min-height:340px;overflow:hidden}
+.row{display:flex;align-items:center;justify-content:center;gap:18px;flex-wrap:wrap}
+.row.top{align-items:flex-start}
+.arrow{font-size:2rem;color:var(--mute)}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.card h4{margin:0 0 6px;font-size:.78rem;color:var(--mute);font-weight:600;letter-spacing:.03em}
+.code .ln{display:block;white-space:pre;padding:1px 8px;border-left:3px solid transparent;border-radius:3px;
+  font-family:Consolas,"Cascadia Mono",Menlo,monospace;font-size:.95rem;transition:background .2s}
+.ln.scan{background:rgba(88,166,255,.2);border-left-color:var(--blue)}
+.ln.ok{border-left-color:var(--green)}
+.ln.bad{background:rgba(248,81,73,.2);border-left-color:var(--red)}
+
+.tool{border:2px solid var(--rust);color:var(--rust);border-radius:10px;padding:14px 22px;font-weight:700;
+  font-family:Consolas,"Cascadia Mono",Menlo,monospace;font-size:1.1rem}
+.pulse{animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
+
+.checks{min-width:250px}
+.chk{opacity:0;transform:translateY(6px);transition:all .4s;padding:3px 0}
+.chk.show{opacity:1;transform:none}
+.chk .mark{color:var(--green);font-weight:700;margin-right:6px}
+.chk.fail .mark{color:var(--red)}
+.chk.fail{color:var(--red)}
+.err{opacity:0;transition:opacity .5s;margin-top:14px;border:1px solid var(--red);background:rgba(248,81,73,.1);
+  border-radius:8px;padding:10px 14px;font-family:Consolas,"Cascadia Mono",Menlo,monospace;font-size:.88rem}
+.err.show{opacity:1}
+.err small{display:block;margin-top:6px;color:var(--mute);font-family:system-ui,"Segoe UI",sans-serif;font-size:.85rem}
+
+.bytes{display:flex;flex-wrap:wrap;gap:6px;max-width:320px}
+.byte{font-family:Consolas,"Cascadia Mono",Menlo,monospace;background:rgba(240,136,62,.15);border:1px solid var(--rust);
+  border-radius:4px;padding:2px 6px;font-size:.85rem;opacity:0;transform:scale(.6);transition:all .25s}
+.byte.show{opacity:1;transform:none}
+.note{color:var(--mute);font-size:.85rem;margin-top:8px}
+
+/* linker scene */
+.link{display:grid;grid-template-columns:1fr auto 1fr;gap:24px;align-items:center}
+.blocks{display:flex;flex-direction:column;gap:10px}
+.blk{border-radius:8px;padding:10px 12px;border:2px solid;font-size:.9rem;background:var(--bg);
+  transition:transform 1s ease,opacity 1s ease}
+.blk small{display:block;color:var(--mute)}
+.blk.me{border-color:var(--rust)}
+.blk.std{border-color:var(--blue)}
+.blk.win{border-color:var(--green)}
+.blk.in{transform:translateX(calc(100% + 40px)) scale(.5);opacity:0}
+.linker{border:2px dashed var(--mute);border-radius:12px;padding:16px 18px;text-align:center;min-width:130px}
+.linker b{font-family:Consolas,"Cascadia Mono",Menlo,monospace}
+.linker small{display:block;color:var(--mute)}
+.gear{display:inline-block;font-size:1.6rem;animation:spin 1.6s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.outbox{opacity:0;transform:scale(.5);transition:all .6s;border:2px solid var(--green);border-radius:10px;padding:16px;
+  text-align:center;font-family:Consolas,"Cascadia Mono",Menlo,monospace;font-weight:700}
+.outbox.show{opacity:1;transform:none}
+.outbox small{display:block;font-family:system-ui,"Segoe UI",sans-serif;font-weight:400;color:var(--mute)}
+
+/* final scene */
+.file{width:110px;text-align:center;border:2px solid var(--green);border-radius:10px;padding:18px 8px;
+  animation:pop .6s ease both}
+@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}
+.file .ext{font-size:1.3rem;font-weight:800;color:var(--green)}
+.file b{display:block;margin-top:6px;font-family:Consolas,"Cascadia Mono",Menlo,monospace;font-size:.9rem}
+.t2{background:#0b0f18;color:#d6deeb;border-radius:8px;padding:12px 16px;min-width:260px;font-family:Consolas,"Cascadia Mono",Menlo,monospace}
+.t2 .out2{opacity:0;transition:opacity .4s;margin-top:4px;color:#e3b341}
+.t2 .out2.show{opacity:1}
+.badge{margin-top:18px;text-align:center;color:var(--green);font-weight:600;opacity:0;transition:opacity .6s}
+.badge.show{opacity:1}
+
+/* caption */
+.cap{margin-top:14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 18px}
+.cap h2{margin:0 0 8px;font-size:1.1rem}
+.cap p{margin:2px 0}
+
+/* controls */
+.controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.controls button{font:inherit;font-size:.95rem;color:var(--ink);background:var(--panel);border:1px solid var(--line);
+  border-radius:8px;padding:8px 16px;cursor:pointer}
+.controls button:hover:not(:disabled){border-color:var(--rust)}
+.controls button:disabled{opacity:.4;cursor:not-allowed}
+.controls .main{background:var(--rust);color:#fff;border-color:var(--rust);font-weight:600}
+.controls .spacer{flex:1}
+
+@media (max-width:640px){
+  .link{grid-template-columns:1fr}
+  .blk.in{transform:translateY(50px) scale(.5)}
+}
+@media (prefers-reduced-motion:reduce){
+  *{transition-duration:.01s!important;animation:none!important}
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>What happens when you run <code>rustc hello.rs</code></h1>
+
+  <ol class="steps" id="steps">
+    <li><button data-s="1">1. Read</button></li>
+    <li><button data-s="2">2. Machine code</button></li>
+    <li><button data-s="3">3. Link</button></li>
+    <li><button data-s="4">4. hello.exe</button></li>
+  </ol>
+
+  <div class="term"><span><span class="pr">&gt;</span> rustc hello.rs</span><span class="st" id="status"></span></div>
+
+  <section class="scene" id="scene" aria-live="polite"></section>
+
+  <section class="cap"><h2 id="capT"></h2><div id="capP"></div></section>
+
+  <div class="controls">
+    <button id="back">&#9664; Back</button>
+    <button id="play" class="main">&#9654; Play</button>
+    <button id="next">Next &#9654;</button>
+    <button id="restart">&#8634; Restart</button>
+    <span class="spacer"></span>
+    <button id="mode">Try bad code</button>
+  </div>
+</main>
+
+<script>
+(function(){
+  var $ = function(s){return document.querySelector(s)};
+  var $$ = function(s){return Array.prototype.slice.call(document.querySelectorAll(s))};
+  var esc = function(t){return t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')};
+
+  var GOOD = ['fn main() {','    println!("Hello, world!");','}'];
+  var BAD  = ['fn main() {','    let a = String::from("hi");','    let b = a;','    println!("{}", a);','}'];
+  var BAD_LINE = 3;
+  var BYTES = '48 83 EC 28 48 8D 0D 00 00 00 00 E8 00 00 00 00 48 83 C4 28 C3'.split(' ');
+
+  var step = 0, bad = false, playing = false, timers = [];
+  var DUR = [3200, 8000, 8000, 8500, 8000];
+
+  function later(f, ms){ timers.push(setTimeout(f, ms)); }
+  function lines(){ return bad ? BAD : GOOD; }
+  function maxStep(){ return bad ? 1 : 4; }
+  function lnEls(){ return $$('#scene .ln'); }
+
+  function codeCard(title){
+    return '<div class="card code"><h4>'+title+'</h4>' +
+      lines().map(function(l,i){ return '<span class="ln" data-i="'+i+'">'+(esc(l)||' ')+'</span>'; }).join('') +
+      '</div>';
+  }
+
+  var CAPS = [
+    {t:'Start', p:['You wrote a file called hello.rs.','Now you tell Rust to build it.','Press Play, or use Next.']},
+    {t:'1. rustc reads your code', p:['rustc reads every line.','It checks every type.','It checks every ownership rule.','Bad code stops here. You get an error before anything runs.']},
+    {t:'2. rustc makes machine code', p:['Your CPU cannot read Rust.','Your CPU only reads numbers.','rustc turns your code into those numbers.','These numbers are called machine code.']},
+    {t:'3. The linker joins the pieces', p:['Your code alone is not enough.','Printing text needs help from other code.','The linker joins your code with that library code.','On Windows, the linker comes from Visual Studio.']},
+    {t:'4. You get hello.exe', p:['The linker gives you one file.','That file is hello.exe.','Run it with .\\hello.exe','Your friend does not need Rust to run it.']}
+  ];
+  var CAP_BAD = {t:'1. rustc found a mistake', p:['a gave its value to b. So a is empty now.','Using a after that is not allowed.','rustc stops. No hello.exe is made.','You fix the code, then run rustc again.']};
+  var STATUS = ['Waiting...','Step 1: reading the code','Step 2: making machine code','Step 3: linking','Step 4: done'];
+
+  /* ---------- scenes ---------- */
+  function scene0(){
+    $('#scene').innerHTML =
+      '<div class="row">'+codeCard('hello.rs')+'<div class="arrow">&rarr;</div><div class="tool pulse">rustc</div></div>';
+  }
+
+  function scene1(){
+    var L = lines().length, d = bad ? 500 : 600;
+    $('#scene').innerHTML =
+      '<div class="row top">'+codeCard('hello.rs')+
+        '<div class="card checks"><h4>rustc CHECKS</h4>'+
+          '<div class="chk" id="k1"><span class="mark">&#10004;</span>Types are right</div>'+
+          '<div class="chk'+(bad?' fail':'')+'" id="k2"><span class="mark">'+(bad?'&#10008;':'&#10004;')+'</span>'+(bad?'Ownership rule is broken':'Ownership rules are kept')+'</div>'+
+          '<div class="chk'+(bad?' fail':'')+'" id="k3"><span class="mark">'+(bad?'&#10008;':'&#10004;')+'</span>'+(bad?'Stopped. No hello.exe is made.':'All good. Go to the next step.')+'</div>'+
+        '</div></div>'+
+      '<div class="err" id="err">error[E0382]: borrow of moved value: `a`'+
+        '<small>What it means: a gave its value to b on line 3. a is empty now, so line 4 cannot use it.</small></div>';
+
+    for(var i=0;i<L;i++){ (function(i){
+      later(function(){
+        lnEls().forEach(function(e){ e.classList.remove('scan'); });
+        lnEls()[i].classList.add('scan');
+      }, 300 + i*d);
+    })(i); }
+    var t = 300 + L*d;
+    later(function(){
+      lnEls().forEach(function(e,i){
+        e.classList.remove('scan');
+        e.classList.add(bad && i===BAD_LINE ? 'bad' : 'ok');
+      });
+      $('#k1').classList.add('show');
+    }, t);
+    later(function(){ $('#k2').classList.add('show'); }, t+600);
+    later(function(){
+      $('#k3').classList.add('show');
+      if(bad) $('#err').classList.add('show');
+    }, t+1200);
+  }
+
+  function scene2(){
+    $('#scene').innerHTML =
+      '<div class="row top">'+codeCard('hello.rs')+'<div class="arrow">&rarr;</div>'+
+        '<div class="card"><h4>MACHINE CODE</h4><div class="bytes" id="bytes">'+
+          BYTES.map(function(b){ return '<span class="byte">'+b+'</span>'; }).join('')+
+        '</div><div class="note">Example bytes. Real ones are longer.</div></div></div>';
+    lnEls().forEach(function(e){ e.classList.add('ok'); });
+    $$('#bytes .byte').forEach(function(b,i){
+      later(function(){ b.classList.add('show'); }, 500 + i*170);
+    });
+  }
+
+  function scene3(){
+    $('#scene').innerHTML =
+      '<div class="link">'+
+        '<div class="blocks">'+
+          '<div class="blk me" style="transition-delay:0s">Your machine code</div>'+
+          '<div class="blk std" style="transition-delay:.25s">Rust standard library<small>code for printing, files, memory</small></div>'+
+          '<div class="blk win" style="transition-delay:.5s">Windows files<small>come with Visual Studio</small></div>'+
+        '</div>'+
+        '<div class="linker"><span class="gear">&#9881;</span><br><b>link.exe</b><small>the linker</small></div>'+
+        '<div class="outbox" id="outbox">hello.exe<small>one file</small></div>'+
+      '</div>';
+    later(function(){ $$('#scene .blk').forEach(function(b){ b.classList.add('in'); }); }, 900);
+    later(function(){ $('#outbox').classList.add('show'); }, 3000);
+  }
+
+  function scene4(){
+    $('#scene').innerHTML =
+      '<div class="row"><div class="file"><div class="ext">EXE</div><b>hello.exe</b></div>'+
+        '<div class="t2"><div id="t1"></div><div class="out2" id="t2">Hello, world!</div></div></div>'+
+      '<div class="badge" id="badge">Your friend does not need Rust to run this file.</div>';
+    var cmd = '> .\\hello.exe', i = 0;
+    function type(){
+      if(i <= cmd.length){ $('#t1').textContent = cmd.slice(0,i); i++; later(type, 90); }
+      else { later(function(){ $('#t2').classList.add('show'); }, 300);
+             later(function(){ $('#badge').classList.add('show'); }, 1200); }
+    }
+    later(type, 800);
+  }
+
+  var SCENES = [scene0, scene1, scene2, scene3, scene4];
+
+  /* ---------- render ---------- */
+  function render(){
+    timers.forEach(clearTimeout); timers = [];
+
+    // pills
+    $$('#steps button').forEach(function(b){
+      var n = +b.getAttribute('data-s');
+      b.className = '';
+      if(n > maxStep()) b.classList.add('dead');
+      else if(n === step) b.classList.add('on');
+      else if(n < step) b.classList.add('done');
+    });
+
+    // caption
+    var c = (bad && step === 1) ? CAP_BAD : CAPS[step];
+    $('#capT').textContent = c.t;
+    $('#capP').innerHTML = c.p.map(function(s){ return '<p>'+esc(s)+'</p>'; }).join('');
+
+    // status
+    var st = $('#status');
+    st.textContent = (bad && step === 1) ? 'Step 1: error. Stopped.' : STATUS[step];
+    st.className = 'st' + ((bad && step === 1) ? ' err' : '');
+
+    SCENES[step]();
+    controls();
+
+    if(playing){
+      var ms = DUR[step] + (bad && step === 1 ? 1500 : 0);
+      if(step < maxStep()) later(function(){ step++; render(); }, ms);
+      else later(function(){ playing = false; controls(); }, ms);
+    }
+  }
+
+  function controls(){
+    $('#back').disabled = step === 0;
+    $('#next').disabled = step >= maxStep();
+    $('#play').innerHTML = playing ? '&#10074;&#10074; Pause' : '&#9654; Play';
+    $('#mode').textContent = bad ? 'Use good code' : 'Try bad code';
+  }
+
+  function go(n){ step = Math.max(0, Math.min(maxStep(), n)); render(); }
+
+  $('#next').onclick = function(){ go(step+1); };
+  $('#back').onclick = function(){ go(step-1); };
+  $('#restart').onclick = function(){ step = 0; render(); };
+  $('#play').onclick = function(){
+    if(playing){ playing = false; render(); return; }
+    if(step >= maxStep()) step = 0;
+    playing = true; render();
+  };
+  $('#mode').onclick = function(){ bad = !bad; step = 0; playing = false; render(); };
+  $$('#steps button').forEach(function(b){
+    b.onclick = function(){ var n = +b.getAttribute('data-s'); if(n <= maxStep()) go(n); };
+  });
+  document.addEventListener('keydown', function(e){
+    if(document.activeElement !== document.body) return;
+    if(e.key === 'ArrowRight') go(step+1);
+    else if(e.key === 'ArrowLeft') go(step-1);
+    else if(e.key === ' '){ e.preventDefault(); $('#play').click(); }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
