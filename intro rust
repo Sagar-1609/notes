@@ -1,0 +1,67 @@
+I read the install chapter of the book. The book version you linked needs Rust 1.98.0 or newer. A fresh install gives you that.
+
+Install on Windows
+Open https://www.rust-lang.org/tools/install.
+Download rustup-init.exe and run it.
+The installer will ask you to install Visual Studio. Say yes. It gives Rust a linker (more on this below).
+Choose the default option (press 1) when it asks.
+Close your terminal and open a new one. The old one does not know about Rust yet.
+Check it worked:
+rustc --version
+cargo --version
+
+If both print a version number, you are done.
+
+If rustc is not found, run echo $env:Path in PowerShell (or echo %PATH% in CMD) and look for a .cargo\bin folder in the list.
+
+Three commands to remember:
+
+rustup update          # get the newest Rust
+rustup doc --book      # open this book offline
+rustup self uninstall  # remove Rust fully
+What you installed
+
+You installed three tools. Each has one job.
+
+rustup installs and updates Rust. It is like nvm for Node.
+rustc is the compiler. It turns your code into an .exe.
+cargo runs your project. It is like npm, but it also builds your code.
+What happens under the hood
+
+Say you write hello.rs and run rustc hello.rs. Four things happen:
+
+rustc reads your code. It checks every type and every ownership rule. Bad code stops here, and you get an error before anything runs.
+rustc turns the code into machine code. This is the language your CPU speaks directly.
+The linker joins your machine code with library code. This is why Windows needs Visual Studio. Its linker does this step.
+You get hello.exe. Run it with .\hello.exe.
+Rust vs Node.js
+
+With Node, you run node app.js. Node reads your JavaScript and runs it live. If you send app.js to a friend, they must install Node first.
+
+With Rust, the work is done before you send the file. The .exe is already machine code. Your friend can run it with nothing installed. This is why it is fast.
+
+Real examples: ripgrep is a Rust search tool. VS Code uses it for its file search. Firefox also has Rust code inside it.
+
+What Cargo does
+
+In real projects, you almost never call rustc yourself. You use Cargo.
+
+cargo new myapp    # makes a new project
+cargo run          # builds and runs it
+cargo build --release   # builds the fast, final version
+
+Cargo files map to Node files you already know:
+
+Rust	Node.js
+Cargo.toml	package.json
+Cargo.lock	package-lock.json
+crates.io	npm registry
+target folder	node_modules
+
+When you run cargo run, Cargo calls rustc for you, then runs the .exe.
+
+Plain cargo build is a debug build. It compiles fast but runs slow. Use --release when you want speed, such as in your trading bot.
+
+I could not open the book's "Hello, World" page, so the compile steps above come from my own knowledge, not from the book. They are standard and safe to rely on.
+
+When you finish the install, send me what rustc --version prints. Then I will give you Day 1 with exactly what to watch and type.
